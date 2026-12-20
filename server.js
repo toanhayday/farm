@@ -84,21 +84,28 @@ io.on('connection', (socket) => {
 
   socket.on('wolf-start', startWolfGame);
 
-  socket.on('wolf-attack', () => {
+  socket.on('wolf-attack', (data) => {
     if (!wolfGame.active) return;
+    if (data && Number.isFinite(data.x) && Number.isFinite(data.z)) {
+      player.x = Math.max(-FIELD_LIMIT, Math.min(FIELD_LIMIT, data.x));
+      player.z = Math.max(-FIELD_LIMIT, Math.min(FIELD_LIMIT, data.z));
+    }
+    const penalty = Number.isInteger(data && data.wrongHits)
+      ? Math.max(0, Math.min(36, data.wrongHits))
+      : 0;
     let killed = 0;
     wolfGame.wolves = wolfGame.wolves.filter((wolf) => {
       const hit = Math.hypot(wolf.x - player.x, wolf.z - player.z) < 3.4;
       if (hit) killed++;
       return !hit;
     });
-    if (killed > 0) {
-      wolfGame.scores.set(socket.id, (wolfGame.scores.get(socket.id) || 0) + killed);
-    }
+    const score = Math.max(0, (wolfGame.scores.get(socket.id) || 0) + killed - penalty);
+    wolfGame.scores.set(socket.id, score);
     io.emit('wolf-attack', { id: socket.id, x: player.x, z: player.z });
     socket.emit('wolf-attack-result', {
       killed,
-      score: wolfGame.scores.get(socket.id) || 0
+      penalty,
+      score
     });
     broadcastWolfState();
   });

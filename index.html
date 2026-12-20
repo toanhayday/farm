@@ -56,6 +56,69 @@
             backdrop-filter: blur(8px);
             border: 1px solid rgba(74, 222, 128, 0.25);
         }
+
+        #mobile-joystick {
+            display: none;
+            position: fixed;
+            z-index: 15;
+            left: 18px;
+            bottom: 20px;
+            width: 124px;
+            height: 124px;
+            border: 1px solid rgba(134, 239, 172, 0.58);
+            border-radius: 50%;
+            background: radial-gradient(circle, rgba(20, 45, 37, 0.72), rgba(7, 18, 18, 0.84));
+            box-shadow: 0 0 24px rgba(34, 197, 94, 0.16), inset 0 0 18px rgba(74, 222, 128, 0.12);
+            touch-action: none;
+        }
+
+        #mobile-joystick::before {
+            content: 'NOSTRA';
+            position: absolute;
+            inset: 0;
+            display: grid;
+            place-items: center;
+            color: rgba(167, 243, 208, 0.35);
+            font: 10px 'Silkscreen', monospace;
+            pointer-events: none;
+        }
+
+        #joystick-knob {
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            width: 48px;
+            height: 48px;
+            border: 1px solid rgba(187, 247, 208, 0.9);
+            border-radius: 50%;
+            background: linear-gradient(145deg, rgba(74, 222, 128, 0.8), rgba(21, 128, 61, 0.76));
+            box-shadow: 0 0 16px rgba(74, 222, 128, 0.45);
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+        }
+
+        @media (pointer: coarse), (max-width: 640px) {
+            #mobile-joystick { display: block; }
+            #bottom-controls {
+                right: 16px;
+                bottom: 20px;
+                left: auto;
+                transform: none;
+                flex-direction: column-reverse;
+                align-items: flex-end;
+                gap: 8px;
+            }
+            #control-hint { display: none; }
+            #btn-attack, #btn-interact {
+                min-width: 116px;
+                min-height: 48px;
+                padding: 0 14px;
+                font-size: 13px;
+                background: rgba(12, 18, 22, 0.9);
+                touch-action: manipulation;
+            }
+            #btn-interact { display: inline-block; }
+        }
     </style>
 </head>
 <body>
@@ -148,8 +211,11 @@
     </div>
 
     <!-- Hướng dẫn dưới đáy -->
-    <div class="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 pointer-events-none flex items-center gap-2">
-        <div class="glass-panel rounded-full px-4 py-1.5 text-[11px] sm:text-xs text-slate-200 shadow-lg flex items-center gap-2 whitespace-nowrap">
+    <div id="mobile-joystick" aria-label="Điều khiển di chuyển">
+        <div id="joystick-knob"></div>
+    </div>
+    <div id="bottom-controls" class="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 pointer-events-none flex items-center gap-2">
+        <div id="control-hint" class="glass-panel rounded-full px-4 py-1.5 text-[11px] sm:text-xs text-slate-200 shadow-lg flex items-center gap-2 whitespace-nowrap">
             <span class="inline-block w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
             <span><strong class="text-emerald-300">WASD / Click</strong> đi • <strong class="text-rose-300">[Space]</strong> chém sói • <strong class="text-amber-300">[E]</strong> vuốt ve</span>
         </div>
@@ -506,6 +572,7 @@
             });
 
             const mesh = new THREE.Mesh(geo, mat);
+            mesh.frustumCulled = false;
             scene.add(mesh);
             document.getElementById('stat-quads').textContent = quadIndex.toLocaleString('vi-VN');
             return mesh;
@@ -644,12 +711,27 @@
         const chickenTex = createAnimalTexture('chicken');
         const animals = [];
         function spawnAnimal(type, x, z) {
-            const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: type === 'pig' ? pigTex : chickenTex, transparent: true }));
+            const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+                map: type === 'pig' ? pigTex : chickenTex,
+                transparent: true,
+                alphaTest: 0.1,
+                depthWrite: false
+            }));
             const size = type === 'pig' ? 1.55 : 1.05;
             sprite.scale.set(size, size, 1);
             sprite.position.set(x, size * 0.45, z);
             scene.add(sprite);
-            animals.push({ type, sprite, baseSize: size, dirX: (rand() * 2 - 1), dirZ: (rand() * 2 - 1), timer: rand() * 3, hopPhase: rand() * 6, happyTimer: 0 });
+            animals.push({
+                type,
+                sprite,
+                baseSize: size,
+                dirX: rand() * 2 - 1,
+                dirZ: rand() * 2 - 1,
+                timer: rand() * 3,
+                hopPhase: rand() * 6,
+                happyTimer: 0,
+                fleeTimer: 0
+            });
         }
         for (let i = 0; i < 14; i++) {
             const inPen = i < 8;
@@ -671,6 +753,71 @@
             interactText.textContent = `${name}: "${sound}"`;
             interactToast.classList.remove('hidden');
             interactToast.classList.add('flex');
+        }
+
+        function updateAnimals(dt) {
+            let closestAnimal = null;
+            let closestDistance = 4.5;
+
+            for (const animal of animals) {
+                const sprite = animal.sprite;
+                let nearestWolf = null;
+                let nearestWolfDistance = 11;
+                for (const wolf of wolves) {
+                    const distance = Math.hypot(
+                        wolf.sprite.position.x - sprite.position.x,
+                        wolf.sprite.position.z - sprite.position.z
+                    );
+                    if (distance < nearestWolfDistance) {
+                        nearestWolf = wolf;
+                        nearestWolfDistance = distance;
+                    }
+                }
+
+                if (nearestWolf) {
+                    const dx = sprite.position.x - nearestWolf.sprite.position.x;
+                    const dz = sprite.position.z - nearestWolf.sprite.position.z;
+                    const distance = Math.hypot(dx, dz) || 1;
+                    animal.dirX = dx / distance;
+                    animal.dirZ = dz / distance;
+                    animal.fleeTimer = 1.2;
+                } else {
+                    animal.fleeTimer = Math.max(0, animal.fleeTimer - dt);
+                    animal.timer -= dt;
+                    if (animal.fleeTimer <= 0 && animal.timer <= 0) {
+                        const angle = rand() * Math.PI * 2;
+                        animal.dirX = Math.cos(angle);
+                        animal.dirZ = Math.sin(angle);
+                        animal.timer = 1.2 + rand() * 2.4;
+                    }
+                }
+
+                const fleeing = animal.fleeTimer > 0;
+                const speed = fleeing ? (animal.type === 'pig' ? 7.5 : 9.5) : (animal.type === 'pig' ? 0.65 : 0.95);
+                sprite.position.x = THREE.MathUtils.clamp(
+                    sprite.position.x + animal.dirX * speed * dt, -FIELD_SIZE * 0.44, FIELD_SIZE * 0.44
+                );
+                sprite.position.z = THREE.MathUtils.clamp(
+                    sprite.position.z + animal.dirZ * speed * dt, -FIELD_SIZE * 0.44, FIELD_SIZE * 0.44
+                );
+                sprite.scale.x = (animal.dirX < 0 ? -1 : 1) * animal.baseSize;
+                animal.happyTimer = Math.max(0, animal.happyTimer - dt);
+                animal.hopPhase += dt * (fleeing ? 15 : 5);
+                sprite.position.y = animal.baseSize * 0.45
+                    + Math.abs(Math.sin(animal.hopPhase)) * (fleeing ? 0.24 : 0.07)
+                    + animal.happyTimer * 0.08;
+
+                const distanceToPlayer = Math.hypot(
+                    sprite.position.x - knight.position.x,
+                    sprite.position.z - knight.position.z
+                );
+                if (distanceToPlayer < closestDistance) {
+                    closestAnimal = animal;
+                    closestDistance = distanceToPlayer;
+                }
+            }
+
+            nearestAnimal = closestAnimal;
         }
 
         document.getElementById('btn-interact').addEventListener('click', interactWithNearestAnimal);
@@ -701,6 +848,39 @@
         let wolfScore = 0;
         let wolfSpawnTimer = 0;
         let slashTimer = 0;
+        let audioContext = null;
+
+        function playNostraNotes(notes, waveform = 'square', volume = 0.045) {
+            const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+            if (!AudioContextClass) return;
+            audioContext ||= new AudioContextClass();
+            if (audioContext.state === 'suspended') audioContext.resume();
+            const start = audioContext.currentTime;
+            notes.forEach(([frequency, duration], index) => {
+                const oscillator = audioContext.createOscillator();
+                const gain = audioContext.createGain();
+                const at = start + notes.slice(0, index).reduce((sum, note) => sum + note[1], 0);
+                oscillator.type = waveform;
+                oscillator.frequency.setValueAtTime(frequency, at);
+                gain.gain.setValueAtTime(0.0001, at);
+                gain.gain.exponentialRampToValueAtTime(volume, at + 0.008);
+                gain.gain.exponentialRampToValueAtTime(0.0001, at + duration);
+                oscillator.connect(gain);
+                gain.connect(audioContext.destination);
+                oscillator.start(at);
+                oscillator.stop(at + duration + 0.01);
+            });
+        }
+
+        function playSwordSound() {
+            playNostraNotes([[880, 0.035], [440, 0.07]], 'sawtooth', 0.035);
+        }
+
+        function playScoreSound(isPenalty = false) {
+            playNostraNotes(isPenalty
+                ? [[220, 0.11], [165, 0.15]]
+                : [[660, 0.07], [880, 0.08], [1320, 0.14]], 'square', isPenalty ? 0.04 : 0.035);
+        }
 
         const slashRing = new THREE.Mesh(
             new THREE.RingGeometry(1.4, 3.0, 20),
@@ -725,7 +905,7 @@
         function spawnWolf() {
             const angle = Math.random() * Math.PI * 2;
             const dist = 34 + Math.random() * 10;
-            const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: wolfTex, transparent: true }));
+            const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: wolfTex, transparent: true, alphaTest: 0.1, depthWrite: false }));
             sprite.scale.set(1.9, 1.9, 1);
             sprite.position.set(Math.cos(angle) * dist, 0.85, Math.sin(angle) * dist);
             scene.add(sprite);
@@ -774,8 +954,19 @@
         function performSwordSlash() {
             slashTimer = 0.22;
             slashRing.position.set(knight.position.x, 0.25, knight.position.z);
+            playSwordSound();
+            const wrongHits = wolfGameActive
+                ? animals.filter(animal => Math.hypot(
+                    animal.sprite.position.x - knight.position.x,
+                    animal.sprite.position.z - knight.position.z
+                ) < 3.4).length
+                : 0;
             if (socket && socket.connected) {
-                socket.emit('wolf-attack');
+                socket.emit('wolf-attack', {
+                    x: knight.position.x,
+                    z: knight.position.z,
+                    wrongHits
+                });
                 return;
             }
             let killed = 0;
@@ -787,11 +978,15 @@
                     killed++;
                 }
             }
-            if (killed > 0) {
-                wolfScore += killed;
+            if (killed > 0 || wrongHits > 0) {
+                wolfScore = Math.max(0, wolfScore + killed - wrongHits);
                 wolfScoreEl.textContent = String(wolfScore);
+                playScoreSound(wrongHits > 0);
                 interactIcon.textContent = '⚔️';
-                interactText.textContent = `Đã chém hạ ${killed} sói! (+${killed})`;
+                interactText.textContent = [
+                    killed > 0 ? `Hạ ${killed} sói (+${killed})` : '',
+                    wrongHits > 0 ? `Chém nhầm ${wrongHits} gà/heo (-${wrongHits})` : ''
+                ].filter(Boolean).join(' • ');
                 interactToast.classList.remove('hidden');
                 interactToast.classList.add('flex');
             }
@@ -804,7 +999,12 @@
         const knightTexIdle = createKnightTexture(0);
         const knightTexWalk1 = createKnightTexture(1);
         const knightTexWalk2 = createKnightTexture(2);
-        const knightMat = new THREE.SpriteMaterial({ map: knightTexIdle, transparent: true });
+        const knightMat = new THREE.SpriteMaterial({
+            map: knightTexIdle,
+            transparent: true,
+            alphaTest: 0.1,
+            depthWrite: false
+        });
         const knight = new THREE.Sprite(knightMat);
         knight.scale.set(2.1, 2.1, 1);
         knight.position.set(0, 1.0, 0);
@@ -823,6 +1023,47 @@
         window.addEventListener('keyup', e => { keys[e.code] = false; });
 
         let moveTarget = null;
+        const joystick = document.getElementById('mobile-joystick');
+        const joystickKnob = document.getElementById('joystick-knob');
+        const joystickInput = { x: 0, z: 0, pointerId: null };
+
+        function updateJoystick(event) {
+            const rect = joystick.getBoundingClientRect();
+            const radius = (rect.width - 48) / 2;
+            const offsetX = event.clientX - (rect.left + rect.width / 2);
+            const offsetY = event.clientY - (rect.top + rect.height / 2);
+            const distance = Math.hypot(offsetX, offsetY);
+            const scale = distance > radius ? radius / distance : 1;
+            const x = offsetX * scale;
+            const y = offsetY * scale;
+            joystickKnob.style.left = `calc(50% + ${x}px)`;
+            joystickKnob.style.top = `calc(50% + ${y}px)`;
+            joystickInput.x = x / radius;
+            joystickInput.z = y / radius;
+        }
+
+        function releaseJoystick() {
+            joystickInput.pointerId = null;
+            joystickInput.x = 0;
+            joystickInput.z = 0;
+            joystickKnob.style.left = '50%';
+            joystickKnob.style.top = '50%';
+        }
+
+        joystick.addEventListener('pointerdown', event => {
+            event.preventDefault();
+            joystickInput.pointerId = event.pointerId;
+            joystick.setPointerCapture(event.pointerId);
+            updateJoystick(event);
+        });
+        joystick.addEventListener('pointermove', event => {
+            if (joystickInput.pointerId === event.pointerId) updateJoystick(event);
+        });
+        joystick.addEventListener('pointerup', event => {
+            if (joystickInput.pointerId === event.pointerId) releaseJoystick();
+        });
+        joystick.addEventListener('pointercancel', releaseJoystick);
+
         const raycaster = new THREE.Raycaster();
         const pointer = new THREE.Vector2();
         renderer.domElement.addEventListener('pointerdown', e => {
@@ -859,14 +1100,24 @@
             ctx.fillRect(28, 12, 200, 40);
             ctx.fillStyle = '#fef08a';
             ctx.fillText(name || 'HiệpSĩ', 128, 42);
-            const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true }));
+            const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+                map: new THREE.CanvasTexture(c),
+                transparent: true,
+                alphaTest: 0.1,
+                depthWrite: false
+            }));
             sp.scale.set(3.2, 0.8, 1);
             return sp;
         }
 
         function getOrCreateRemotePlayer(id, name = 'HiệpSĩ') {
             if (remotePlayers.has(id)) return remotePlayers.get(id);
-            const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: knightTexIdle, transparent: true }));
+            const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+                map: knightTexIdle,
+                transparent: true,
+                alphaTest: 0.1,
+                depthWrite: false
+            }));
             sprite.scale.set(2.1, 2.1, 1);
             sprite.position.y = 1.0;
             scene.add(sprite);
@@ -950,7 +1201,12 @@
                     visibleWolves.add(dataWolf.id);
                     let wolf = wolves.find(existing => existing.id === dataWolf.id);
                     if (!wolf) {
-                        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: wolfTex, transparent: true }));
+                        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+                            map: wolfTex,
+                            transparent: true,
+                            alphaTest: 0.1,
+                            depthWrite: false
+                        }));
                         sprite.scale.set(1.9, 1.9, 1);
                         sprite.position.set(dataWolf.x, 0.85, dataWolf.z);
                         scene.add(sprite);
@@ -972,11 +1228,16 @@
                 if (!data || !Number.isFinite(data.x) || !Number.isFinite(data.z)) return;
                 slashTimer = 0.22;
                 slashRing.position.set(data.x, 0.25, data.z);
+                if (data.id !== socket.id) playSwordSound();
             });
             socket.on('wolf-attack-result', (result) => {
-                if (!result || result.killed <= 0) return;
+                if (!result || (result.killed <= 0 && result.penalty <= 0)) return;
+                playScoreSound(result.penalty > 0);
                 interactIcon.textContent = '⚔️';
-                interactText.textContent = `Đã chém hạ ${result.killed} sói! (+${result.killed})`;
+                interactText.textContent = [
+                    result.killed > 0 ? `Hạ ${result.killed} sói (+${result.killed})` : '',
+                    result.penalty > 0 ? `Chém nhầm ${result.penalty} gà/heo (-${result.penalty})` : ''
+                ].filter(Boolean).join(' • ');
                 interactToast.classList.remove('hidden');
                 interactToast.classList.add('flex');
             });
@@ -1039,6 +1300,10 @@
             if (keys['KeyS'] || keys['ArrowDown']) dz += 1;
             if (keys['KeyA'] || keys['ArrowLeft']) dx -= 1;
             if (keys['KeyD'] || keys['ArrowRight']) dx += 1;
+            if (Math.hypot(joystickInput.x, joystickInput.z) > 0.08) {
+                dx = joystickInput.x;
+                dz = joystickInput.z;
+            }
 
             if (dx !== 0 || dz !== 0) {
                 moveTarget = null;
@@ -1113,6 +1378,8 @@
                     wolfLeaderEl.textContent = '';
                 }
             }
+
+            updateAnimals(dt);
 
             const lim = FIELD_SIZE * 0.44;
             knight.position.x = Math.max(-lim, Math.min(lim, knight.position.x));
