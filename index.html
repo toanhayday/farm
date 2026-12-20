@@ -6,8 +6,8 @@
     <title>NOSTRA — 3D Pixel-Art Interactive Meadow</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-    <!-- PeerJS cho chế độ Multiplayer không cần server riêng (chạy trực tiếp trên GitHub Pages) -->
-    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+    <!-- Socket.IO client tự động kết nối tới server.js trên Render -->
+    <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Silkscreen:wght@400;700&display=swap');
 
@@ -34,7 +34,6 @@
             image-rendering: pixelated;
         }
 
-        /* Tùy chỉnh thanh trượt */
         input[type=range] {
             -webkit-appearance: none;
             background: rgba(255, 255, 255, 0.15);
@@ -89,6 +88,7 @@
             </button>
         </div>
     </div>
+
     <!-- Giao diện Điều khiển Shader & Multiplayer (Top-Right) -->
     <div class="absolute top-3 right-3 sm:top-4 sm:right-4 z-10 flex flex-col items-end gap-2">
         <div class="flex items-center gap-2">
@@ -103,23 +103,15 @@
             </button>
         </div>
 
-        <!-- Bảng Multiplayer (PeerJS / WebRTC) -->
+        <!-- Bảng Multiplayer (Socket.IO / Render) -->
         <div id="mp-panel" class="hidden flex-col gap-2 glass-panel rounded-xl p-3 w-64 text-xs text-slate-200 shadow-xl">
             <div class="flex items-center justify-between">
-                <span class="font-bold text-sky-300">🌐 Multiplayer (P2P)</span>
-                <span id="mp-status" class="text-[10px] text-amber-300">Offline</span>
+                <span class="font-bold text-sky-300">🌐 Multiplayer (Socket.IO)</span>
+                <span id="mp-status" class="text-[10px] text-amber-300">Đang kết nối...</span>
             </div>
             <input id="mp-name-input" type="text" placeholder="Tên hiệp sĩ..." value="HiệpSĩ" class="w-full px-2 py-1 rounded bg-slate-900/70 border border-white/15 text-xs outline-none focus:border-sky-400">
-            <button id="btn-host" class="w-full py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold transition">
-                Tạo phòng (Host)
-            </button>
-            <div id="host-info" class="hidden items-center gap-1 bg-slate-900/60 rounded p-1.5 border border-sky-400/30">
-                <span id="room-id-text" class="flex-1 truncate font-mono text-[10px] text-sky-200"></span>
-                <button id="btn-copy-id" class="px-2 py-0.5 rounded bg-sky-700 hover:bg-sky-600 text-[10px] text-white">Copy</button>
-            </div>
-            <div class="flex gap-1">
-                <input id="join-id-input" type="text" placeholder="Dán mã phòng..." class="flex-1 min-w-0 px-2 py-1 rounded bg-slate-900/70 border border-white/15 text-xs outline-none focus:border-emerald-400">
-                <button id="btn-join" class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold transition">Vào</button>
+            <div class="text-[10px] text-slate-400 leading-relaxed">
+                Tự động kết nối mọi người đang mở cùng link server Render. Không cần copy mã phòng!
             </div>
         </div>
 
@@ -170,15 +162,6 @@
     </div>
 
     <script>
-        /**
-         * NOSTRA Interactive Pixel-Art Meadow & Farm (3D WebGL / Three.js)
-         * Quy mô mở rộng x10 diện tích (102x102), bổ sung nhà cửa, chuồng trại, cối xay gió,
-         * đàn heo và gà pixel-art có AI đi lại & tương tác với hiệp sĩ.
-         */
-
-        // ==========================================
-        // 1. TIỆN ÍCH SINH SỐ NGẪU NHIÊN (SEEDED RNG)
-        // ==========================================
         function mulberry32(seed) {
             return function() {
                 let t = seed += 0x6D2B79F5;
@@ -188,12 +171,9 @@
             };
         }
 
-        const MAP_ID = 2026; // Seed cố định theo map_id
+        const MAP_ID = 2026;
         const rand = mulberry32(MAP_ID);
 
-        // ==========================================
-        // 2. TẠO TEXTURE PIXEL ART (NEAREST FILTER)
-        // ==========================================
         function createPixelGrassTexture() {
             const w = 16, h = 16;
             const canvas = document.createElement('canvas');
@@ -202,13 +182,11 @@
             const ctx = canvas.getContext('2d');
             ctx.clearRect(0, 0, w, h);
 
-            // Bảng màu Dark Fantasy Meadow (từ gốc tối -> ngọn sáng)
             const cDark = '#1a3a26';
             const cMid  = '#2d6338';
             const cLite = '#4f9948';
             const cTip  = '#82c95d';
 
-            // Vẽ các lá cỏ pixel art sắc nét
             const blades = [
                 { x: 2, h: 7, lean: -1 },
                 { x: 4, h: 11, lean: -1 },
@@ -251,11 +229,9 @@
             canvas.height = size;
             const ctx = canvas.getContext('2d');
 
-            // Nền đất rêu dark fantasy
             ctx.fillStyle = '#182b20';
             ctx.fillRect(0, 0, size, size);
 
-            // Vẽ các mảng đất & rêu để kênh Green quyết định mật độ cỏ
             const gRand = mulberry32(MAP_ID + 7);
             for (let i = 0; i < 650; i++) {
                 const x = gRand() * size;
@@ -266,7 +242,6 @@
                 ctx.fillRect(Math.floor(x / 4) * 4, Math.floor(y / 4) * 4, Math.floor(r / 4) * 4, Math.floor(r / 4) * 4);
             }
 
-            // Đường mòn nhỏ quanh trung tâm
             ctx.strokeStyle = '#332920';
             ctx.lineWidth = 20;
             ctx.lineCap = 'round';
@@ -282,7 +257,6 @@
             return { tex, canvas };
         }
 
-        // Tạo sprite hiệp sĩ pixel art (32x32)
         function createKnightTexture(frame = 0) {
             const s = 24;
             const canvas = document.createElement('canvas');
@@ -300,36 +274,23 @@
                 ctx.fillRect(x, y, w, h);
             };
 
-            // Áo choàng đỏ sẫm
             px(7, 10 + bob, 10, 9, '#7f1d1d');
             px(6, 12 + bob, 2, 7, '#5c1414');
-
-            // Mũ giáp sắt (Helmet)
             px(8, 3 + bob, 8, 7, '#94a3b8');
             px(9, 2 + bob, 6, 1, '#cbd5e1');
-            px(9, 5 + bob, 6, 2, '#0f172a'); // Khe mắt
-            px(10, 5 + bob, 1, 1, '#38bdf8'); // Mắt phát sáng nhẹ
+            px(9, 5 + bob, 6, 2, '#0f172a');
+            px(10, 5 + bob, 1, 1, '#38bdf8');
             px(13, 5 + bob, 1, 1, '#38bdf8');
-
-            // Lông mào trên mũ (Plume)
             px(10, 0 + bob, 4, 2, '#dc2626');
             px(9, 1 + bob, 2, 2, '#ef4444');
-
-            // Thân giáp (Breastplate)
             px(8, 10 + bob, 8, 6, '#64748b');
             px(9, 10 + bob, 6, 2, '#cbd5e1');
-            px(11, 12 + bob, 2, 3, '#facc15'); // Huy hiệu vàng
-
-            // Khiên (bên trái)
+            px(11, 12 + bob, 2, 3, '#facc15');
             px(4, 11 + bob, 4, 6, '#334155');
             px(5, 12 + bob, 2, 4, '#f59e0b');
-
-            // Kiếm (bên phải)
             px(17, 6 + bob, 2, 9, '#e2e8f0');
             px(16, 13 + bob, 4, 1, '#f59e0b');
             px(17, 14 + bob, 2, 2, '#78350f');
-
-            // Chân
             px(9, 16 + legL, 2, 5, '#475569');
             px(13, 16 + legR, 2, 5, '#475569');
             px(8, 20 + legL, 3, 2, '#1e293b');
@@ -342,9 +303,6 @@
             return tex;
         }
 
-        // ==========================================
-        // 3. KHỞI TẠO SCENE, CAMERA & RENDERER
-        // ==========================================
         const container = document.getElementById('canvas-container');
         const scene = new THREE.Scene();
         scene.background = new THREE.Color('#0c1518');
@@ -361,43 +319,28 @@
         renderer.shadowMap.type = THREE.BasicShadowMap;
         container.appendChild(renderer.domElement);
 
-        // Ánh sáng dark fantasy
-        const ambientLight = new THREE.AmbientLight('#7ea8be', 0.75);
-        scene.add(ambientLight);
-
+        scene.add(new THREE.AmbientLight('#7ea8be', 0.75));
         const moonLight = new THREE.DirectionalLight('#d8f3dc', 1.15);
         moonLight.position.set(12, 22, 10);
         moonLight.castShadow = true;
         scene.add(moonLight);
 
-        // ==========================================
-        // 4. MẶT ĐẤT (GROUND PLANE) - DIỆN TÍCH GẤP 10x
-        // ==========================================
-        const FIELD_SIZE = 102; // 102^2 ≈ 10x so với 32^2
+        const FIELD_SIZE = 102;
         const { tex: groundTex, canvas: groundCanvas } = createGroundTexture();
-        const groundGeo = new THREE.PlaneGeometry(FIELD_SIZE, FIELD_SIZE);
-        const groundMat = new THREE.MeshStandardMaterial({
-            map: groundTex,
-            roughness: 0.95,
-            metalness: 0.05
-        });
-        const groundMesh = new THREE.Mesh(groundGeo, groundMat);
+        const groundMesh = new THREE.Mesh(
+            new THREE.PlaneGeometry(FIELD_SIZE, FIELD_SIZE),
+            new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.95, metalness: 0.05 })
+        );
         groundMesh.rotation.x = -Math.PI / 2;
         groundMesh.receiveShadow = true;
         scene.add(groundMesh);
 
-        // Đọc dữ liệu pixel kênh Green để đặt cỏ theo đúng Spec
         const gCtx = groundCanvas.getContext('2d');
         const gImgData = gCtx.getImageData(0, 0, groundCanvas.width, groundCanvas.height).data;
 
-        // ==========================================
-        // 5. SINGLE MESH GRASS + CUSTOM GLSL SHADER
-        // ==========================================
         const MAX_TRAILS = 24;
-        const trailPoints = []; // Mảng vec3 (x, z, age)
-        for (let i = 0; i < MAX_TRAILS; i++) {
-            trailPoints.push(new THREE.Vector3(999, 999, 10.0));
-        }
+        const trailPoints = [];
+        for (let i = 0; i < MAX_TRAILS; i++) trailPoints.push(new THREE.Vector3(999, 999, 10.0));
 
         const grassUniforms = {
             uTime:       { value: 0 },
@@ -435,18 +378,15 @@
                 vUv = uv;
                 vTint = aTint;
 
-                // 1. Gió đồng bộ toàn bản đồ (Ambient Wind)
                 float windWave = sin(uTime * 2.1 + aOffset.x * 0.45 + aOffset.z * 0.35 + aPhase * 0.5) * 0.8
                                + sin(uTime * 4.3 + aOffset.x * 0.9) * 0.25;
                 float bend = windWave * 1.4 * uWind;
 
-                // 2. Tương tác lò xo tắt dần theo Trail (Spring Physics đúng công thức NOSTRA)
-                float maxPushDist = 2.6;
                 for (int i = 0; i < ${MAX_TRAILS}; i++) {
                     vec3 t = uTrails[i];
                     if (t.z < 3.5) {
                         vec2 d = aOffset.xz - t.xy;
-                        float dist = length(d) * 7.5; // Quy đổi sang hệ đơn vị 20.0 của shader gốc
+                        float dist = length(d) * 7.5;
                         if (dist < 20.0) {
                             float k = 1.0 - dist / 20.0;
                             float spring = exp(-t.z * 2.4) * cos(t.z * 9.0);
@@ -458,31 +398,26 @@
 
                 vBend = bend;
 
-                // 3. Vị trí tương đối so với nhân vật để Ép cỏ (Squash) & Cắt chiều sâu (Depth Cut)
                 vec2 toActor = aOffset.xz - uActorPos.xz;
                 float distToActor = length(toActor);
                 float hScale = aScale;
                 vCutAlpha = 1.0;
 
-                // Ép thấp cỏ phía trước chân nhân vật xuống < 50%
                 if (uSquash > 0.5 && distToActor < 1.35) {
                     float frontFactor = smoothstep(-0.2, 0.4, toActor.y);
                     float squashAmt = mix(1.0, 0.42, (1.0 - distToActor / 1.35) * (0.65 + 0.35 * frontFactor));
                     hScale *= squashAmt;
                 }
 
-                // Depth Cut: Cắt/ẩn phần cỏ ngay sát phía sau lưng đường chân hiệp sĩ
                 if (uDepthCut > 0.5 && abs(toActor.x) < 0.65 && toActor.y < 0.05 && toActor.y > -0.85) {
                     vCutAlpha = 0.0;
                 }
 
-                // Dựng billboard theo mặt phẳng XY
                 vec3 pos = position;
                 pos.x *= aScale;
                 pos.y *= hScale;
 
-                vec4 worldPos = vec4(pos + aOffset, 1.0);
-                gl_Position = projectionMatrix * viewMatrix * worldPos;
+                gl_Position = projectionMatrix * viewMatrix * vec4(pos + aOffset, 1.0);
             }
         `;
 
@@ -499,7 +434,6 @@
             void main() {
                 if (vCutAlpha < 0.5) discard;
 
-                // Whole-Pixel Snapping theo hàng từ gốc (0.0) lên ngọn (1.0)
                 float rowFactor = pow(vUv.y, 1.15);
                 float offsetPx = vBend * rowFactor;
                 if (uPixelSnap > 0.5) {
@@ -512,22 +446,14 @@
                 vec4 texel = texture2D(uMap, sampleUv);
                 if (texel.a < 0.5) discard;
 
-                // Áp màu biến thiên nhẹ & tối gốc cỏ (AO)
                 float ao = mix(0.68, 1.1, vUv.y);
                 gl_FragColor = vec4(texel.rgb * vTint * ao, texel.a);
             }
         `;
 
         function buildSingleMeshGrass() {
-            const targetCount = 14000; // Phủ kín nông trại rộng gấp 10x, vẫn chỉ 1 Draw Call!
-            const positions = [];
-            const uvs = [];
-            const offsets = [];
-            const scales = [];
-            const phases = [];
-            const tints = [];
-            const indices = [];
-
+            const targetCount = 14000;
+            const positions = [], uvs = [], offsets = [], scales = [], phases = [], tints = [], indices = [];
             let quadIndex = 0;
             const halfSize = FIELD_SIZE * 0.48;
             const gw = groundCanvas.width;
@@ -536,31 +462,17 @@
             for (let i = 0; i < targetCount * 1.4 && quadIndex < targetCount; i++) {
                 const x = (rand() * 2 - 1) * halfSize;
                 const z = (rand() * 2 - 1) * halfSize;
-
-                // Đọc kênh Green từ ground texture để lọc vùng đất trống/đường mòn
                 const u = Math.floor(((x + FIELD_SIZE / 2) / FIELD_SIZE) * gw);
                 const v = Math.floor(((z + FIELD_SIZE / 2) / FIELD_SIZE) * gh);
                 const pIdx = (Math.max(0, Math.min(gh - 1, v)) * gw + Math.max(0, Math.min(gw - 1, u))) * 4;
-                const rCol = gImgData[pIdx];
-                const gCol = gImgData[pIdx + 1];
-
-                // Bỏ qua nếu là đường mòn (kênh đỏ cao hơn kênh xanh)
-                if (rCol > gCol + 2) continue;
+                if (gImgData[pIdx] > gImgData[pIdx + 1] + 2) continue;
 
                 const scale = 0.7 + rand() * 0.55;
                 const phase = rand() * Math.PI * 2;
                 const shade = 0.85 + rand() * 0.35;
                 const tint = [shade, shade * (0.95 + rand() * 0.12), shade * 0.9];
-
-                // 4 đỉnh của 1 quad đứng (rộng 0.95, cao 0.95, gốc ở y=0)
-                const w = 0.52;
-                const h = 0.98;
-                positions.push(
-                    -w, 0, 0,
-                     w, 0, 0,
-                     w, h, 0,
-                    -w, h, 0
-                );
+                const w = 0.52, h = 0.98;
+                positions.push(-w, 0, 0, w, 0, 0, w, h, 0, -w, h, 0);
                 uvs.push(0, 0, 1, 0, 1, 1, 0, 1);
 
                 for (let k = 0; k < 4; k++) {
@@ -595,92 +507,48 @@
 
             const mesh = new THREE.Mesh(geo, mat);
             scene.add(mesh);
-
             document.getElementById('stat-quads').textContent = quadIndex.toLocaleString('vi-VN');
             return mesh;
         }
+        buildSingleMeshGrass();
 
-        const grassMesh = buildSingleMeshGrass();
-
-        // Thêm vài cây pixel art đơn giản đồng bộ gió
         const trees = [];
         function addPixelTree(x, z) {
             const group = new THREE.Group();
             group.position.set(x, 0, z);
-
-            const trunkGeo = new THREE.BoxGeometry(0.45, 1.5, 0.45);
-            const trunkMat = new THREE.MeshStandardMaterial({ color: '#3e2723', roughness: 1 });
-            const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+            const trunk = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.5, 0.45), new THREE.MeshStandardMaterial({ color: '#3e2723', roughness: 1 }));
             trunk.position.y = 0.75;
             group.add(trunk);
-
-            const leavesGeo = new THREE.DodecahedronGeometry(1.3, 0);
-            const leavesMat = new THREE.MeshStandardMaterial({ color: '#1f4d2e', roughness: 0.9, flatShading: true });
-            const leaves = new THREE.Mesh(leavesGeo, leavesMat);
+            const leaves = new THREE.Mesh(new THREE.DodecahedronGeometry(1.3, 0), new THREE.MeshStandardMaterial({ color: '#1f4d2e', roughness: 0.9, flatShading: true }));
             leaves.position.y = 2.1;
             group.add(leaves);
-
             group.userData = { leaves, phase: rand() * Math.PI * 2 };
             scene.add(group);
             trees.push(group);
         }
+        [[-7.5,-6.5],[8.2,-5.8],[-9,5.2],[7.5,6.8],[-28,-22],[26,-26],[-32,18],[30,22],[-18,28],[16,-32]].forEach(p => addPixelTree(p[0], p[1]));
 
-        addPixelTree(-7.5, -6.5);
-        addPixelTree(8.2, -5.8);
-        addPixelTree(-9.0, 5.2);
-        addPixelTree(7.5, 6.8);
-        addPixelTree(-28, -22);
-        addPixelTree(26, -26);
-        addPixelTree(-32, 18);
-        addPixelTree(30, 22);
-        addPixelTree(-18, 28);
-        addPixelTree(16, -32);
-
-        // ==========================================
-        // 5.5. CÔNG TRÌNH NÔNG TRẠI (NHÀ CỬA, CHUỒNG TRẠI, CỐI XAY GIÓ)
-        // ==========================================
-        const colliders = []; // Lưu vị trí công trình để hiệp sĩ không đi xuyên qua
-
+        const colliders = [];
         function addFarmHouse(x, z, w = 8, h = 4.5, d = 6, roofColor = '#991b1b', wallColor = '#d6c5a3') {
             const g = new THREE.Group();
             g.position.set(x, 0, z);
-
-            // Tường nhà
-            const wall = new THREE.Mesh(
-                new THREE.BoxGeometry(w, h, d),
-                new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.95 })
-            );
+            const wall = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.95 }));
             wall.position.y = h / 2;
-            wall.castShadow = true;
-            wall.receiveShadow = true;
             g.add(wall);
-
-            // Mái nhà chóp tam giác
-            const roof = new THREE.Mesh(
-                new THREE.ConeGeometry(Math.max(w, d) * 0.78, h * 0.85, 4),
-                new THREE.MeshStandardMaterial({ color: roofColor, roughness: 0.9, flatShading: true })
-            );
+            const roof = new THREE.Mesh(new THREE.ConeGeometry(Math.max(w, d) * 0.78, h * 0.85, 4), new THREE.MeshStandardMaterial({ color: roofColor, roughness: 0.9, flatShading: true }));
             roof.position.y = h + h * 0.42;
             roof.rotation.y = Math.PI / 4;
             roof.scale.set(w / Math.max(w, d), 1, d / Math.max(w, d));
             g.add(roof);
-
-            // Cửa gỗ
-            const door = new THREE.Mesh(
-                new THREE.BoxGeometry(1.4, 2.2, 0.25),
-                new THREE.MeshStandardMaterial({ color: '#451a03' })
-            );
+            const door = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.2, 0.25), new THREE.MeshStandardMaterial({ color: '#451a03' }));
             door.position.set(0, 1.1, d / 2 + 0.05);
             g.add(door);
-
-            // Cửa sổ vàng ấm
             const winMat = new THREE.MeshBasicMaterial({ color: '#fde047' });
             const winL = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.1, 0.22), winMat);
             winL.position.set(-w * 0.28, h * 0.55, d / 2 + 0.05);
             const winR = winL.clone();
             winR.position.x = w * 0.28;
             g.add(winL, winR);
-
             scene.add(g);
             colliders.push({ x, z, r: Math.max(w, d) * 0.52 });
         }
@@ -688,22 +556,12 @@
         function addWindmill(x, z) {
             const g = new THREE.Group();
             g.position.set(x, 0, z);
-
-            const tower = new THREE.Mesh(
-                new THREE.CylinderGeometry(1.3, 2.4, 9, 6),
-                new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.9 })
-            );
+            const tower = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 2.4, 9, 6), new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.9 }));
             tower.position.y = 4.5;
             g.add(tower);
-
-            const cap = new THREE.Mesh(
-                new THREE.ConeGeometry(1.7, 2.2, 6),
-                new THREE.MeshStandardMaterial({ color: '#7f1d1d', roughness: 0.85 })
-            );
+            const cap = new THREE.Mesh(new THREE.ConeGeometry(1.7, 2.2, 6), new THREE.MeshStandardMaterial({ color: '#7f1d1d', roughness: 0.85 }));
             cap.position.y = 10.1;
             g.add(cap);
-
-            // Cánh quạt
             const blades = new THREE.Group();
             blades.position.set(0, 8.2, 1.65);
             const bladeMat = new THREE.MeshStandardMaterial({ color: '#fef3c7', side: THREE.DoubleSide });
@@ -727,7 +585,6 @@
             const postGeo = new THREE.BoxGeometry(0.25, 1.1, 0.25);
             const postMat = new THREE.MeshStandardMaterial({ color: '#5c3a21' });
             const railGeo = new THREE.BoxGeometry(2.3, 0.16, 0.12);
-
             for (let i = 0; i <= steps; i++) {
                 const t = i / steps;
                 const px = x1 + (x2 - x1) * t;
@@ -745,61 +602,36 @@
             }
         }
 
-        // Xây dựng khu nông trại
-        addFarmHouse(-16, -16, 9, 5, 6.5, '#991b1b', '#e2d5b8'); // Nhà chính
-        addFarmHouse(16, -18, 12, 6, 8, '#7c2d12', '#b91c1c');    // Chuồng trại / Nhà kho đỏ lớn
-        addFarmHouse(-20, 14, 7, 4, 5.5, '#334155', '#cbd5e1');  // Nhà kho đá
+        addFarmHouse(-16, -16, 9, 5, 6.5, '#991b1b', '#e2d5b8');
+        addFarmHouse(16, -18, 12, 6, 8, '#7c2d12', '#b91c1c');
+        addFarmHouse(-20, 14, 7, 4, 5.5, '#334155', '#cbd5e1');
         const windmillBlades = addWindmill(24, 12);
-
-        // Hàng rào khu nuôi heo & gà
         addFenceLine(6, 4, 20, 4);
         addFenceLine(20, 4, 20, 18);
         addFenceLine(20, 18, 6, 18);
         addFenceLine(6, 18, 6, 4);
 
-        // Giếng nước trung tâm
-        const well = new THREE.Mesh(
-            new THREE.CylinderGeometry(1.4, 1.5, 1.1, 8),
-            new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.9 })
-        );
+        const well = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.5, 1.1, 8), new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.9 }));
         well.position.set(-4, 0.55, -6);
         scene.add(well);
-        const wellWater = new THREE.Mesh(
-            new THREE.CircleGeometry(1.15, 8),
-            new THREE.MeshBasicMaterial({ color: '#0284c7' })
-        );
+        const wellWater = new THREE.Mesh(new THREE.CircleGeometry(1.15, 8), new THREE.MeshBasicMaterial({ color: '#0284c7' }));
         wellWater.rotation.x = -Math.PI / 2;
         wellWater.position.set(-4, 1.12, -6);
         scene.add(wellWater);
         colliders.push({ x: -4, z: -6, r: 1.8 });
 
-        // ==========================================
-        // 5.6. GIA SÚC & GIA CẦM PIXEL ART (HEO & GÀ)
-        // ==========================================
         function createAnimalTexture(type) {
             const c = document.createElement('canvas');
-            c.width = 16;
-            c.height = 16;
+            c.width = 16; c.height = 16;
             const ctx = c.getContext('2d');
             const px = (x, y, w, h, col) => { ctx.fillStyle = col; ctx.fillRect(x, y, w, h); };
-
             if (type === 'pig') {
-                px(3, 6, 10, 6, '#f472b6'); // Thân hồng
-                px(4, 5, 8, 1, '#fbcfe8');
-                px(11, 7, 3, 3, '#f9a8d4'); // Mõm
-                px(13, 8, 1, 1, '#831843'); // Lỗ mũi
-                px(10, 7, 1, 1, '#0f172a'); // Mắt
-                px(4, 12, 2, 2, '#be185d'); // Chân
-                px(10, 12, 2, 2, '#be185d');
-                px(2, 7, 1, 2, '#f9a8d4');  // Đuôi
+                px(3, 6, 10, 6, '#f472b6'); px(4, 5, 8, 1, '#fbcfe8'); px(11, 7, 3, 3, '#f9a8d4');
+                px(13, 8, 1, 1, '#831843'); px(10, 7, 1, 1, '#0f172a'); px(4, 12, 2, 2, '#be185d');
+                px(10, 12, 2, 2, '#be185d'); px(2, 7, 1, 2, '#f9a8d4');
             } else {
-                // Gà (chicken)
-                px(5, 7, 6, 5, '#f8fafc');  // Thân trắng
-                px(6, 5, 4, 3, '#f8fafc');  // Đầu
-                px(7, 3, 2, 2, '#ef4444');  // Mào đỏ
-                px(10, 6, 2, 1, '#f59e0b'); // Mỏ vàng
-                px(9, 6, 1, 1, '#0f172a');  // Mắt
-                px(6, 12, 1, 2, '#d97706'); // Chân
+                px(5, 7, 6, 5, '#f8fafc'); px(6, 5, 4, 3, '#f8fafc'); px(7, 3, 2, 2, '#ef4444');
+                px(10, 6, 2, 1, '#f59e0b'); px(9, 6, 1, 1, '#0f172a'); px(6, 12, 1, 2, '#d97706');
                 px(9, 12, 1, 2, '#d97706');
             }
             const tex = new THREE.CanvasTexture(c);
@@ -811,42 +643,20 @@
         const pigTex = createAnimalTexture('pig');
         const chickenTex = createAnimalTexture('chicken');
         const animals = [];
-
         function spawnAnimal(type, x, z) {
-            const mat = new THREE.SpriteMaterial({ map: type === 'pig' ? pigTex : chickenTex, transparent: true });
-            const sprite = new THREE.Sprite(mat);
+            const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: type === 'pig' ? pigTex : chickenTex, transparent: true }));
             const size = type === 'pig' ? 1.55 : 1.05;
             sprite.scale.set(size, size, 1);
             sprite.position.set(x, size * 0.45, z);
             scene.add(sprite);
-
-            animals.push({
-                type,
-                sprite,
-                baseSize: size,
-                dirX: (rand() * 2 - 1),
-                dirZ: (rand() * 2 - 1),
-                timer: rand() * 3,
-                hopPhase: rand() * 6,
-                happyTimer: 0
-            });
+            animals.push({ type, sprite, baseSize: size, dirX: (rand() * 2 - 1), dirZ: (rand() * 2 - 1), timer: rand() * 3, hopPhase: rand() * 6, happyTimer: 0 });
         }
-
-        // Sinh 14 con heo và 22 con gà khắp nông trại & trong chuồng
         for (let i = 0; i < 14; i++) {
             const inPen = i < 8;
-            const ax = inPen ? 8 + rand() * 10 : (rand() * 2 - 1) * 32;
-            const az = inPen ? 6 + rand() * 10 : (rand() * 2 - 1) * 32;
-            spawnAnimal('pig', ax, az);
+            spawnAnimal('pig', inPen ? 8 + rand() * 10 : (rand() * 2 - 1) * 32, inPen ? 6 + rand() * 10 : (rand() * 2 - 1) * 32);
         }
-        for (let i = 0; i < 22; i++) {
-            const ax = (rand() * 2 - 1) * 30;
-            const az = (rand() * 2 - 1) * 30;
-            spawnAnimal('chicken', ax, az);
-        }
-        document.getElementById('stat-animals').textContent = `14 / 22`;
+        for (let i = 0; i < 22; i++) spawnAnimal('chicken', (rand() * 2 - 1) * 30, (rand() * 2 - 1) * 30);
 
-        // Biến quản lý tương tác gần nhất
         let nearestAnimal = null;
         const interactToast = document.getElementById('interact-toast');
         const interactIcon = document.getElementById('interact-icon');
@@ -866,36 +676,17 @@
         document.getElementById('btn-interact').addEventListener('click', interactWithNearestAnimal);
         window.addEventListener('keydown', e => {
             if (e.code === 'KeyE') interactWithNearestAnimal();
-            if (e.code === 'Space') {
-                e.preventDefault();
-                performSwordSlash();
-            }
+            if (e.code === 'Space') { e.preventDefault(); performSwordSlash(); }
         });
 
-        // ==========================================
-        // 5.7. CHẾ ĐỘ THI BẢO VỆ GÀ HEO KHỎI ĐÀN CHÓ SÓI (5 PHÚT)
-        // ==========================================
         function createWolfTexture() {
             const c = document.createElement('canvas');
-            c.width = 16;
-            c.height = 16;
+            c.width = 16; c.height = 16;
             const ctx = c.getContext('2d');
             const px = (x, y, w, h, col) => { ctx.fillStyle = col; ctx.fillRect(x, y, w, h); };
-            // Thân sói xám đen
-            px(2, 6, 10, 5, '#475569');
-            px(3, 5, 8, 1, '#64748b');
-            // Đầu & tai sói
-            px(10, 4, 4, 5, '#334155');
-            px(10, 2, 1, 2, '#1e293b');
-            px(13, 2, 1, 2, '#1e293b');
-            // Mắt đỏ rực
-            px(12, 5, 1, 1, '#ef4444');
-            // Mõm
-            px(14, 6, 2, 2, '#1e293b');
-            // Đuôi
-            px(0, 5, 2, 2, '#334155');
-            // Chân
-            px(3, 11, 2, 3, '#1e293b');
+            px(2, 6, 10, 5, '#475569'); px(3, 5, 8, 1, '#64748b'); px(10, 4, 4, 5, '#334155');
+            px(10, 2, 1, 2, '#1e293b'); px(13, 2, 1, 2, '#1e293b'); px(12, 5, 1, 1, '#ef4444');
+            px(14, 6, 2, 2, '#1e293b'); px(0, 5, 2, 2, '#334155'); px(3, 11, 2, 3, '#1e293b');
             px(9, 11, 2, 3, '#1e293b');
             const tex = new THREE.CanvasTexture(c);
             tex.magFilter = THREE.NearestFilter;
@@ -906,12 +697,11 @@
         const wolfTex = createWolfTexture();
         const wolves = [];
         let wolfGameActive = false;
-        let wolfTimeLeft = 300; // 5 phút = 300 giây
+        let wolfTimeLeft = 300;
         let wolfScore = 0;
         let wolfSpawnTimer = 0;
         let slashTimer = 0;
 
-        // Vòng sáng hiệu ứng chém kiếm quanh hiệp sĩ
         const slashRing = new THREE.Mesh(
             new THREE.RingGeometry(1.4, 3.0, 20),
             new THREE.MeshBasicMaterial({ color: '#fb7185', side: THREE.DoubleSide, transparent: true, opacity: 0.0 })
@@ -929,27 +719,17 @@
 
         function formatTime(sec) {
             const s = Math.max(0, Math.floor(sec));
-            const m = Math.floor(s / 60);
-            const r = s % 60;
-            return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+            return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
         }
 
         function spawnWolf() {
             const angle = Math.random() * Math.PI * 2;
             const dist = 34 + Math.random() * 10;
-            const wx = Math.cos(angle) * dist;
-            const wz = Math.sin(angle) * dist;
-            const mat = new THREE.SpriteMaterial({ map: wolfTex, transparent: true });
-            const sprite = new THREE.Sprite(mat);
+            const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: wolfTex, transparent: true }));
             sprite.scale.set(1.9, 1.9, 1);
-            sprite.position.set(wx, 0.85, wz);
+            sprite.position.set(Math.cos(angle) * dist, 0.85, Math.sin(angle) * dist);
             scene.add(sprite);
-            wolves.push({
-                sprite,
-                target: animals[Math.floor(Math.random() * animals.length)] || null,
-                speed: 2.3 + Math.random() * 1.1,
-                hop: Math.random() * 6
-            });
+            wolves.push({ sprite, target: animals[Math.floor(Math.random() * animals.length)] || null, speed: 2.3 + Math.random() * 1.1, hop: Math.random() * 6 });
         }
 
         function clearAllWolves() {
@@ -977,10 +757,7 @@
             let bestName = mpNameInput.value.trim() || 'Bạn';
             let bestScore = wolfScore;
             remotePlayers.forEach(rp => {
-                if ((rp.wolfScore || 0) > bestScore) {
-                    bestScore = rp.wolfScore || 0;
-                    bestName = rp.name || 'HiệpSĩ';
-                }
+                if ((rp.wolfScore || 0) > bestScore) { bestScore = rp.wolfScore || 0; bestName = rp.name || 'HiệpSĩ'; }
             });
             wolfResultTextEl.innerHTML =
                 `Điểm của bạn: <strong class="text-rose-400">${wolfScore} sói</strong><br>` +
@@ -996,8 +773,7 @@
             let killed = 0;
             for (let i = wolves.length - 1; i >= 0; i--) {
                 const w = wolves[i];
-                const d = Math.hypot(w.sprite.position.x - knight.position.x, w.sprite.position.z - knight.position.z);
-                if (d < 3.4) {
+                if (Math.hypot(w.sprite.position.x - knight.position.x, w.sprite.position.z - knight.position.z) < 3.4) {
                     scene.remove(w.sprite);
                     wolves.splice(i, 1);
                     killed++;
@@ -1017,9 +793,6 @@
         document.getElementById('btn-start-wolf').addEventListener('click', startWolfContest);
         document.getElementById('btn-wolf-close').addEventListener('click', startWolfContest);
 
-        // ==========================================
-        // 6. HIỆP SĨ & ĐIỀU KHIỂN (WASD / MŨI TÊN / CLICK)
-        // ==========================================
         const knightTexIdle = createKnightTexture(0);
         const knightTexWalk1 = createKnightTexture(1);
         const knightTexWalk2 = createKnightTexture(2);
@@ -1053,30 +826,19 @@
             if (hits.length > 0) moveTarget = hits[0].point.clone();
         });
 
-        let walkAnimTimer = 0;
-        let trailTimer = 0;
-        let trailIdx = 0;
+        let walkAnimTimer = 0, trailTimer = 0, trailIdx = 0;
 
         // ==========================================
-        // 7. MULTIPLAYER (PEERJS / WEBRTC)
+        // 7. MULTIPLAYER (SOCKET.IO CHO RENDER.COM)
         // ==========================================
         const remotePlayers = new Map();
-        const connections = new Map();
-        let peer = null;
-        let isHost = false;
-        let mpSendTimer = 0;
-        const mpNameInput = document.getElementById('mp-name-input') || { value: 'HiệpSĩ' };
-        const roomIdTextEl = document.getElementById('room-id-text') || { textContent: '' };
-        const hostInfoEl = document.getElementById('host-info') || { classList: { remove: () => {}, add: () => {} } };
+        const mpNameInput = document.getElementById('mp-name-input');
         const mpCountEl = document.getElementById('mp-count');
+        const mpStatusEl = document.getElementById('mp-status');
+        let mpSendTimer = 0;
 
         function updateMpCount() {
             if (mpCountEl) mpCountEl.textContent = String(1 + remotePlayers.size);
-        }
-
-        function setMpStatus(msg) {
-            const el = document.getElementById('mp-status');
-            if (el) el.textContent = msg;
         }
 
         function createNameTagSprite(name) {
@@ -1089,8 +851,7 @@
             ctx.fillRect(28, 12, 200, 40);
             ctx.fillStyle = '#fef08a';
             ctx.fillText(name || 'HiệpSĩ', 128, 42);
-            const tex = new THREE.CanvasTexture(c);
-            const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
+            const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true }));
             sp.scale.set(3.2, 0.8, 1);
             return sp;
         }
@@ -1100,7 +861,6 @@
             const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: knightTexIdle, transparent: true }));
             sprite.scale.set(2.1, 2.1, 1);
             scene.add(sprite);
-
             const shadow = new THREE.Mesh(
                 new THREE.CircleGeometry(0.65, 16),
                 new THREE.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0.3 })
@@ -1108,11 +868,9 @@
             shadow.rotation.x = -Math.PI / 2;
             shadow.position.y = 0.03;
             scene.add(shadow);
-
             const label = createNameTagSprite(name);
             label.position.set(0, 2.6, 0);
             scene.add(label);
-
             const rp = { sprite, shadow, label, x: 0, z: 0, dir: 1, moving: false, name, wolfScore: 0 };
             remotePlayers.set(id, rp);
             updateMpCount();
@@ -1127,84 +885,31 @@
                 scene.remove(rp.label);
                 remotePlayers.delete(id);
             }
-            connections.delete(id);
             updateMpCount();
         }
 
-        function setupConnection(conn) {
-            conn.on('open', () => {
-                connections.set(conn.peer, conn);
-                setMpStatus('Online', true);
+        const socket = (typeof io !== 'undefined') ? io() : null;
+        if (socket) {
+            socket.on('connect', () => {
+                if (mpStatusEl) mpStatusEl.textContent = 'Online';
             });
-            conn.on('data', data => {
-                if (!data || data.type !== 'state') return;
-                const rp = getOrCreateRemotePlayer(data.id || conn.peer, data.name);
+            socket.on('disconnect', () => {
+                if (mpStatusEl) mpStatusEl.textContent = 'Offline';
+            });
+            socket.on('state', (data) => {
+                if (!data || !data.id) return;
+                const rp = getOrCreateRemotePlayer(data.id, data.name);
                 rp.x = data.x;
                 rp.z = data.z;
                 rp.dir = data.dir;
                 rp.moving = data.moving;
                 rp.wolfScore = data.wolfScore || 0;
-
-                // Nếu là Host thì chuyển tiếp vị trí người chơi này cho tất cả những người khác
-                if (isHost) {
-                    connections.forEach((otherConn, otherId) => {
-                        if (otherId !== conn.peer && otherConn.open) {
-                            otherConn.send(data);
-                        }
-                    });
-                }
             });
-            conn.on('close', () => removeRemotePlayer(conn.peer));
-            conn.on('error', () => removeRemotePlayer(conn.peer));
+            socket.on('player-left', (id) => removeRemotePlayer(id));
+        } else if (mpStatusEl) {
+            mpStatusEl.textContent = 'Offline (Local)';
         }
 
-        function initPeer() {
-            if (peer) peer.destroy();
-            peer = new Peer();
-            setMpStatus('Đang kết nối...', false);
-            return peer;
-        }
-
-        document.getElementById('btn-host').addEventListener('click', () => {
-            if (typeof Peer === 'undefined') {
-                setMpStatus('Lỗi tải PeerJS', false);
-                return;
-            }
-            isHost = true;
-            const p = initPeer();
-            p.on('open', id => {
-                roomIdTextEl.textContent = id;
-                hostInfoEl.classList.remove('hidden');
-                hostInfoEl.classList.add('flex');
-                setMpStatus('Host Online', true);
-            });
-            p.on('connection', conn => setupConnection(conn));
-            p.on('error', () => setMpStatus('Lỗi mạng', false));
-        });
-
-        document.getElementById('btn-join').addEventListener('click', () => {
-            const targetId = document.getElementById('join-id-input').value.trim();
-            if (!targetId || typeof Peer === 'undefined') return;
-            isHost = false;
-            const p = initPeer();
-            p.on('open', () => {
-                const conn = p.connect(targetId, { reliable: false });
-                setupConnection(conn);
-            });
-            p.on('error', () => setMpStatus('Không tìm thấy phòng', false));
-        });
-
-        document.getElementById('btn-copy-id').addEventListener('click', () => {
-            const txt = roomIdTextEl.textContent;
-            const ta = document.createElement('textarea');
-            ta.value = txt;
-            document.body.appendChild(ta);
-            ta.select();
-            document.execCommand('copy');
-            document.body.removeChild(ta);
-            document.getElementById('btn-copy-id').textContent = 'Đã chép!';
-            setTimeout(() => { document.getElementById('btn-copy-id').textContent = 'Copy'; }, 1500);
-        });
         document.getElementById('slider-wind').addEventListener('input', e => {
             const v = parseFloat(e.target.value);
             grassUniforms.uWind.value = v;
@@ -1236,39 +941,24 @@
             p.classList.toggle('flex');
         });
 
-        // ==========================================
-        // 8. VÒNG LẶP CẬP NHẬT & RENDER
-        // ==========================================
         const clock = new THREE.Clock();
-        let fpsFrames = 0;
-        let fpsTimer = 0;
+        let fpsFrames = 0, fpsTimer = 0;
 
         function animate() {
             requestAnimationFrame(animate);
             const dt = Math.min(clock.getDelta(), 0.05);
             const elapsed = clock.getElapsedTime();
 
-            // Cập nhật FPS
-            fpsFrames++;
-            fpsTimer += dt;
+            fpsFrames++; fpsTimer += dt;
             if (fpsTimer >= 0.5) {
                 document.getElementById('stat-fps').textContent = Math.round(fpsFrames / fpsTimer);
-                fpsFrames = 0;
-                fpsTimer = 0;
+                fpsFrames = 0; fpsTimer = 0;
             }
 
-            // Cập nhật gió đồng bộ cho cả cỏ và tán cây
             grassUniforms.uTime.value = elapsed;
-            trees.forEach(t => {
-                const sway = Math.sin(elapsed * 2.1 + t.userData.phase) * 0.045 * grassUniforms.uWind.value;
-                t.userData.leaves.rotation.z = sway;
-            });
-            // Quay cánh cối xay gió theo lực gió
-            if (windmillBlades) {
-                windmillBlades.rotation.z -= dt * (0.4 + grassUniforms.uWind.value * 0.8);
-            }
+            trees.forEach(t => { t.userData.leaves.rotation.z = Math.sin(elapsed * 2.1 + t.userData.phase) * 0.045 * grassUniforms.uWind.value; });
+            if (windmillBlades) windmillBlades.rotation.z -= dt * (0.4 + grassUniforms.uWind.value * 0.8);
 
-            // Điều khiển hiệp sĩ
             let dx = 0, dz = 0;
             if (keys['KeyW'] || keys['ArrowUp']) dz -= 1;
             if (keys['KeyS'] || keys['ArrowDown']) dz += 1;
@@ -1281,12 +971,7 @@
                 const tx = moveTarget.x - knight.position.x;
                 const tz = moveTarget.z - knight.position.z;
                 const dist = Math.hypot(tx, tz);
-                if (dist > 0.25) {
-                    dx = tx / dist;
-                    dz = tz / dist;
-                } else {
-                    moveTarget = null;
-                }
+                if (dist > 0.25) { dx = tx / dist; dz = tz / dist; } else { moveTarget = null; }
             }
 
             const speed = 7.5;
@@ -1297,7 +982,6 @@
                 knight.position.z += (dz / len) * speed * dt;
             }
 
-            // Hiệu ứng vòng sáng chém kiếm
             if (slashTimer > 0) {
                 slashTimer -= dt;
                 const t = slashTimer / 0.22;
@@ -1307,7 +991,6 @@
                 slashRing.material.opacity = 0;
             }
 
-            // Logic Thi Bảo Vệ Gà Heo khỏi Đàn Chó Sói (5 phút)
             if (wolfGameActive) {
                 wolfTimeLeft -= dt;
                 wolfTimerEl.textContent = formatTime(wolfTimeLeft);
@@ -1337,21 +1020,15 @@
                     let topName = mpNameInput.value.trim() || 'Bạn';
                     let topScore = wolfScore;
                     remotePlayers.forEach(rp => {
-                        if ((rp.wolfScore || 0) > topScore) {
-                            topScore = rp.wolfScore || 0;
-                            topName = rp.name || 'HiệpSĩ';
-                        }
+                        if ((rp.wolfScore || 0) > topScore) { topScore = rp.wolfScore || 0; topName = rp.name || 'HiệpSĩ'; }
                     });
                     wolfLeaderEl.textContent = `👑 Dẫn đầu: ${topName} (${topScore})`;
                 } else {
                     wolfLeaderEl.textContent = '';
                 }
-                if (wolfTimeLeft <= 0) {
-                    endWolfContest();
-                }
+                if (wolfTimeLeft <= 0) endWolfContest();
             }
 
-            // Giới hạn biên & tránh đi xuyên nhà cửa
             const lim = FIELD_SIZE * 0.44;
             knight.position.x = Math.max(-lim, Math.min(lim, knight.position.x));
             knight.position.z = Math.max(-lim, Math.min(lim, knight.position.z));
@@ -1365,11 +1042,9 @@
                 }
             }
 
-            // Lật sprite theo hướng di chuyển
             if (dx < -0.05) knight.scale.x = -2.1;
             else if (dx > 0.05) knight.scale.x = 2.1;
 
-            // Hoạt ảnh bước chân
             if (isMoving) {
                 walkAnimTimer += dt * 9;
                 knightMat.map = Math.floor(walkAnimTimer) % 2 === 0 ? knightTexWalk1 : knightTexWalk2;
@@ -1380,49 +1055,33 @@
             knightShadow.position.set(knight.position.x, 0.03, knight.position.z);
             grassUniforms.uActorPos.value.set(knight.position.x, 0, knight.position.z);
 
-            // Lưu vết bước chân (Trail Buffer) để cỏ bật lò xo
             trailTimer += dt;
             if (isMoving && trailTimer > 0.08) {
                 trailPoints[trailIdx].set(knight.position.x, knight.position.z, 0.0);
                 trailIdx = (trailIdx + 1) % MAX_TRAILS;
                 trailTimer = 0;
             }
-
-            let activeTrails = 0;
             for (let i = 0; i < MAX_TRAILS; i++) {
-                if (trailPoints[i].z < 4.0) {
-                    trailPoints[i].z += dt;
-                    activeTrails++;
-                }
+                if (trailPoints[i].z < 4.0) trailPoints[i].z += dt;
             }
 
-            // Camera theo dõi mượt mà
-            const camTargetX = knight.position.x;
-            const camTargetZ = knight.position.z + 15.5;
-            camera.position.x += (camTargetX - camera.position.x) * 4.5 * dt;
-            camera.position.z += (camTargetZ - camera.position.z) * 4.5 * dt;
+            camera.position.x += (knight.position.x - camera.position.x) * 4.5 * dt;
+            camera.position.z += (knight.position.z + 15.5 - camera.position.z) * 4.5 * dt;
             camera.lookAt(knight.position.x, 0.5, knight.position.z);
 
-            // Đồng bộ Multiplayer (gửi vị trí ~15 lần/giây)
             mpSendTimer += dt;
-            if (connections.size > 0 && mpSendTimer > 0.066) {
+            if (socket && socket.connected && mpSendTimer > 0.066) {
                 mpSendTimer = 0;
-                const payload = {
-                    type: 'state',
-                    id: peer ? peer.id : 'local',
+                socket.emit('state', {
                     name: mpNameInput.value.trim() || 'HiệpSĩ',
                     x: knight.position.x,
                     z: knight.position.z,
                     dir: knight.scale.x < 0 ? -1 : 1,
                     moving: isMoving,
                     wolfScore: wolfScore
-                };
-                connections.forEach(conn => {
-                    if (conn.open) conn.send(payload);
                 });
             }
 
-            // Nội suy vị trí mượt mà cho hiệp sĩ của người chơi khác
             remotePlayers.forEach(rp => {
                 rp.sprite.position.x += (rp.x - rp.sprite.position.x) * 10 * dt;
                 rp.sprite.position.z += (rp.z - rp.sprite.position.z) * 10 * dt;
@@ -1435,16 +1094,13 @@
             renderer.render(scene, camera);
         }
 
-        // Xử lý resize cửa sổ
         window.addEventListener('resize', () => {
             camera.aspect = window.innerWidth / window.innerHeight;
             camera.updateProjectionMatrix();
             renderer.setSize(window.innerWidth, window.innerHeight);
         });
 
-        window.onload = function () {
-            animate();
-        };
+        window.onload = animate;
     </script>
 </body>
 </html>
