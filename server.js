@@ -31,7 +31,8 @@ function randomWolf() {
     z: Math.sin(angle) * distance,
     targetX: (Math.random() * 2 - 1) * FIELD_LIMIT,
     targetZ: (Math.random() * 2 - 1) * FIELD_LIMIT,
-    speed: 2.3 + Math.random() * 1.1
+    speed: 2.3 + Math.random() * 1.1,
+    nextAttackAt: 0
   };
 }
 
@@ -40,7 +41,14 @@ function wolfSnapshot() {
     active: wolfGame.active,
     timeLeft: Math.max(0, (wolfGame.endsAt - Date.now()) / 1000),
     wolves: wolfGame.wolves.map(({ id, x, z }) => ({ id, x, z })),
-    scores: Object.fromEntries(wolfGame.scores)
+    scores: Object.fromEntries(wolfGame.scores),
+    players: [...players.entries()].map(([id, player]) => ({
+      id,
+      x: player.x,
+      z: player.z,
+      health: player.health,
+      alive: player.alive
+    }))
   };
 }
 
@@ -55,6 +63,11 @@ function startWolfGame() {
     wolfGame.spawnIn = 0.5;
     wolfGame.wolves = Array.from({ length: 4 }, randomWolf);
     wolfGame.scores = new Map([...players.keys()].map(id => [id, 0]));
+    for (const [id, player] of players) {
+      player.health = 100;
+      player.alive = true;
+      io.emit('player-health', { id, health: player.health, alive: true });
+    }
   }
   broadcastWolfState();
 }
@@ -64,7 +77,8 @@ function normalizedName(name) {
 }
 
 io.on('connection', (socket) => {
-  const player = { name: 'HiệpSĩ', x: 0, z: 0, dir: 1, moving: false };
+  const player = { name: 'HiệpSĩ', x: 0, z: 0, dir: 1, moving: false, health: 100, alive: true };
+  if (wolfGame.active) wolfGame.scores.set(socket.id, 0);
   players.set(socket.id, player);
   socket.emit('players', [...players.entries()]
     .filter(([id]) => id !== socket.id)
@@ -73,7 +87,7 @@ io.on('connection', (socket) => {
   socket.broadcast.emit('state', { ...player, id: socket.id });
 
   socket.on('state', (data) => {
-    if (!data || !Number.isFinite(data.x) || !Number.isFinite(data.z)) return;
+    if (!player.alive || !data || !Number.isFinite(data.x) || !Number.isFinite(data.z)) return;
     player.name = normalizedName(data.name);
     player.x = Math.max(-FIELD_LIMIT, Math.min(FIELD_LIMIT, data.x));
     player.z = Math.max(-FIELD_LIMIT, Math.min(FIELD_LIMIT, data.z));
@@ -85,7 +99,7 @@ io.on('connection', (socket) => {
   socket.on('wolf-start', startWolfGame);
 
   socket.on('wolf-attack', (data) => {
-    if (!wolfGame.active) return;
+    if (!wolfGame.active || !player.alive) return;
     if (data && Number.isFinite(data.x) && Number.isFinite(data.z)) {
       player.x = Math.max(-FIELD_LIMIT, Math.min(FIELD_LIMIT, data.x));
       player.z = Math.max(-FIELD_LIMIT, Math.min(FIELD_LIMIT, data.z));
@@ -136,8 +150,44 @@ setInterval(() => {
   }
 
   for (const wolf of wolfGame.wolves) {
-    const dx = wolf.targetX - wolf.x;
-    const dz = wolf.targetZ - wolf.z;
+    let targetPlayer = null;
+    let targetPlayerId = null;
+    let playerDistance = 15;
+    for (const [playerId, player] of players) {
+      if (!player.alive) continue;
+      const distance = Math.hypot(player.x - wolf.x, player.z - wolf.z);
+      if (distance < playerDistance) {
+        targetPlayer = player;
+        targetPlayerId = playerId;
+        playerDistance = distance;
+      }
+    }
+
+    let dx = wolf.targetX - wolf.x;
+    let dz = wolf.targetZ - wolf.z;
+    if (targetPlayer) {
+      dx = targetPlayer.x - wolf.x;
+      dz = targetPlayer.z - wolf.z;
+      const distance = Math.hypot(dx, dz) || 1;
+      if (distance < 2.25 && Date.now() >= wolf.nextAttackAt) {
+        targetPlayer.health = Math.max(0, targetPlayer.health - 20);
+        targetPlayer.alive = targetPlayer.health > 0;
+        wolf.nextAttackAt = Date.now() + 900;
+        io.emit('player-health', {
+          id: targetPlayerId,
+          health: targetPlayer.health,
+          alive: targetPlayer.alive,
+          damage: 20,
+          attacker: wolf.id
+        });
+      }
+      if (distance > 2.1) {
+        wolf.x += (dx / distance) * wolf.speed * 1.35 * dt;
+        wolf.z += (dz / distance) * wolf.speed * 1.35 * dt;
+      }
+      continue;
+    }
+
     const distance = Math.hypot(dx, dz);
     if (distance < 1) {
       wolf.targetX = (Math.random() * 2 - 1) * FIELD_LIMIT;
