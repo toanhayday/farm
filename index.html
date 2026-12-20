@@ -738,6 +738,10 @@
         }
 
         function startWolfContest() {
+            if (socket && socket.connected) {
+                socket.emit('wolf-start');
+                return;
+            }
             clearAllWolves();
             wolfGameActive = true;
             wolfTimeLeft = 300;
@@ -770,6 +774,10 @@
         function performSwordSlash() {
             slashTimer = 0.22;
             slashRing.position.set(knight.position.x, 0.25, knight.position.z);
+            if (socket && socket.connected) {
+                socket.emit('wolf-attack');
+                return;
+            }
             let killed = 0;
             for (let i = wolves.length - 1; i >= 0; i--) {
                 const w = wolves[i];
@@ -860,6 +868,7 @@
             if (remotePlayers.has(id)) return remotePlayers.get(id);
             const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: knightTexIdle, transparent: true }));
             sprite.scale.set(2.1, 2.1, 1);
+            sprite.position.y = 1.0;
             scene.add(sprite);
             const shadow = new THREE.Mesh(
                 new THREE.CircleGeometry(0.65, 16),
@@ -903,7 +912,73 @@
                 rp.z = data.z;
                 rp.dir = data.dir;
                 rp.moving = data.moving;
-                rp.wolfScore = data.wolfScore || 0;
+                rp.name = data.name || 'HiệpSĩ';
+            });
+            socket.on('players', (players) => {
+                if (!Array.isArray(players)) return;
+                players.forEach(data => {
+                    if (!data || !data.id) return;
+                    const rp = getOrCreateRemotePlayer(data.id, data.name);
+                    rp.x = data.x;
+                    rp.z = data.z;
+                    rp.dir = data.dir;
+                    rp.moving = data.moving;
+                    rp.name = data.name || 'HiệpSĩ';
+                });
+            });
+            socket.on('wolf-state', (data) => {
+                if (!data || !Array.isArray(data.wolves)) return;
+                const wasActive = wolfGameActive;
+                wolfGameActive = Boolean(data.active);
+                wolfTimeLeft = Math.max(0, data.timeLeft || 0);
+                wolfTimerEl.textContent = formatTime(wolfTimeLeft);
+                const scores = data.scores || {};
+                wolfScore = scores[socket.id] || 0;
+                wolfScoreEl.textContent = String(wolfScore);
+                remotePlayers.forEach((rp, id) => { rp.wolfScore = scores[id] || 0; });
+
+                if (wolfGameActive) {
+                    wolfHud.classList.remove('hidden');
+                    wolfHud.classList.add('flex');
+                    wolfResultEl.classList.add('hidden');
+                    wolfResultEl.classList.remove('flex');
+                }
+
+                const visibleWolves = new Set();
+                data.wolves.forEach(dataWolf => {
+                    if (!dataWolf || !dataWolf.id || !Number.isFinite(dataWolf.x) || !Number.isFinite(dataWolf.z)) return;
+                    visibleWolves.add(dataWolf.id);
+                    let wolf = wolves.find(existing => existing.id === dataWolf.id);
+                    if (!wolf) {
+                        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: wolfTex, transparent: true }));
+                        sprite.scale.set(1.9, 1.9, 1);
+                        sprite.position.set(dataWolf.x, 0.85, dataWolf.z);
+                        scene.add(sprite);
+                        wolf = { id: dataWolf.id, sprite, x: dataWolf.x, z: dataWolf.z, hop: Math.random() * 6 };
+                        wolves.push(wolf);
+                    }
+                    wolf.x = dataWolf.x;
+                    wolf.z = dataWolf.z;
+                });
+                for (let i = wolves.length - 1; i >= 0; i--) {
+                    if (!wolves[i].id || !visibleWolves.has(wolves[i].id)) {
+                        scene.remove(wolves[i].sprite);
+                        wolves.splice(i, 1);
+                    }
+                }
+                if (wasActive && !wolfGameActive) endWolfContest();
+            });
+            socket.on('wolf-attack', (data) => {
+                if (!data || !Number.isFinite(data.x) || !Number.isFinite(data.z)) return;
+                slashTimer = 0.22;
+                slashRing.position.set(data.x, 0.25, data.z);
+            });
+            socket.on('wolf-attack-result', (result) => {
+                if (!result || result.killed <= 0) return;
+                interactIcon.textContent = '⚔️';
+                interactText.textContent = `Đã chém hạ ${result.killed} sói! (+${result.killed})`;
+                interactToast.classList.remove('hidden');
+                interactToast.classList.add('flex');
             });
             socket.on('player-left', (id) => removeRemotePlayer(id));
         } else if (mpStatusEl) {
@@ -992,28 +1067,39 @@
             }
 
             if (wolfGameActive) {
-                wolfTimeLeft -= dt;
-                wolfTimerEl.textContent = formatTime(wolfTimeLeft);
-                wolfSpawnTimer -= dt;
-                if (wolfSpawnTimer <= 0 && wolves.length < 14) {
-                    spawnWolf();
-                    wolfSpawnTimer = 2.6 + Math.random() * 1.4;
-                }
-                for (const w of wolves) {
-                    if (!w.target) w.target = animals[Math.floor(Math.random() * animals.length)];
-                    if (w.target) {
-                        const tx = w.target.sprite.position.x - w.sprite.position.x;
-                        const tz = w.target.sprite.position.z - w.sprite.position.z;
-                        const dist = Math.hypot(tx, tz) || 1;
-                        w.sprite.position.x += (tx / dist) * w.speed * dt;
-                        w.sprite.position.z += (tz / dist) * w.speed * dt;
-                        w.sprite.scale.x = tx < 0 ? -1.9 : 1.9;
+                const sharedWolfGame = socket && socket.connected;
+                if (!sharedWolfGame) {
+                    wolfTimeLeft -= dt;
+                    wolfTimerEl.textContent = formatTime(wolfTimeLeft);
+                    wolfSpawnTimer -= dt;
+                    if (wolfSpawnTimer <= 0 && wolves.length < 14) {
+                        spawnWolf();
+                        wolfSpawnTimer = 2.6 + Math.random() * 1.4;
+                    }
+                    for (const w of wolves) {
+                        if (!w.target) w.target = animals[Math.floor(Math.random() * animals.length)];
+                        if (w.target) {
+                            const tx = w.target.sprite.position.x - w.sprite.position.x;
+                            const tz = w.target.sprite.position.z - w.sprite.position.z;
+                            const dist = Math.hypot(tx, tz) || 1;
+                            w.sprite.position.x += (tx / dist) * w.speed * dt;
+                            w.sprite.position.z += (tz / dist) * w.speed * dt;
+                            w.sprite.scale.x = tx < 0 ? -1.9 : 1.9;
+                            w.hop += dt * 11;
+                            w.sprite.position.y = 0.85 + Math.abs(Math.sin(w.hop)) * 0.18;
+                            if (dist < 1.2) {
+                                w.target.happyTimer = 0.5;
+                                w.target = animals[Math.floor(Math.random() * animals.length)];
+                            }
+                        }
+                    }
+                    if (wolfTimeLeft <= 0) endWolfContest();
+                } else {
+                    for (const w of wolves) {
+                        w.sprite.position.x += (w.x - w.sprite.position.x) * Math.min(1, 12 * dt);
+                        w.sprite.position.z += (w.z - w.sprite.position.z) * Math.min(1, 12 * dt);
                         w.hop += dt * 11;
                         w.sprite.position.y = 0.85 + Math.abs(Math.sin(w.hop)) * 0.18;
-                        if (dist < 1.2) {
-                            w.target.happyTimer = 0.5;
-                            w.target = animals[Math.floor(Math.random() * animals.length)];
-                        }
                     }
                 }
                 if (remotePlayers.size > 0) {
@@ -1026,7 +1112,6 @@
                 } else {
                     wolfLeaderEl.textContent = '';
                 }
-                if (wolfTimeLeft <= 0) endWolfContest();
             }
 
             const lim = FIELD_SIZE * 0.44;
@@ -1085,6 +1170,7 @@
             remotePlayers.forEach(rp => {
                 rp.sprite.position.x += (rp.x - rp.sprite.position.x) * 10 * dt;
                 rp.sprite.position.z += (rp.z - rp.sprite.position.z) * 10 * dt;
+                rp.sprite.position.y = 1.0;
                 rp.sprite.scale.x = rp.dir * 2.1;
                 rp.sprite.material.map = rp.moving ? (Math.floor(elapsed * 9) % 2 === 0 ? knightTexWalk1 : knightTexWalk2) : knightTexIdle;
                 rp.shadow.position.set(rp.sprite.position.x, 0.03, rp.sprite.position.z);
